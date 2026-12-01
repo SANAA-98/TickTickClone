@@ -79,6 +79,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -697,18 +699,19 @@ fun FocusScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AiScreen(
     state: TaskStore.AppState,
-    aiConfig: AiConfig,
+    isLoading: Boolean,
     isVisible: Boolean,
-    onApplyResult: (userMsg: ChatMessage, aiMsg: ChatMessage, updatedState: TaskStore.AppState?) -> Unit
+    onSendPrompt: (String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     val strings = S(state.settings.language)
     val listState = rememberLazyListState()
+    val clipboardManager = LocalClipboardManager.current
     var input by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.chatHistory.size, isVisible) {
         if (isVisible && state.chatHistory.isNotEmpty()) {
@@ -716,26 +719,11 @@ fun AiScreen(
         }
     }
 
-    fun sendPrompt(text: String) {
-        val trimmed = text.trim()
+    fun send() {
+        val trimmed = input.trim()
         if (trimmed.isEmpty() || isLoading) return
-        val userMsg = ChatMessage(isUser = true, text = trimmed, timestamp = LocalDateTime.now().toString())
-        val stateWithUser = state.copy(chatHistory = state.chatHistory + userMsg)
         input = ""
-        isLoading = true
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                TickTickAiService.chatWithContext(trimmed, stateWithUser, aiConfig)
-            }
-            isLoading = false
-            val replyText = res.getOrNull()?.reply ?: "Error: ${res.exceptionOrNull()?.message ?: "Unknown"}"
-            val aiMsg = ChatMessage(
-                isUser = false,
-                text = replyText,
-                timestamp = LocalDateTime.now().toString()
-            )
-            onApplyResult(userMsg, aiMsg, res.getOrNull()?.updatedState)
-        }
+        onSendPrompt(trimmed)
     }
 
     Column(
@@ -748,9 +736,9 @@ fun AiScreen(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AssistChip(onClick = { sendPrompt(strings.summarizeToday) }, label = { Text(strings.summarizeToday) })
-            AssistChip(onClick = { sendPrompt(strings.tomorrowsPlan) }, label = { Text(strings.tomorrowsPlan) })
-            AssistChip(onClick = { sendPrompt(strings.next7DaysPlan) }, label = { Text(strings.next7DaysPlan) })
+            AssistChip(onClick = { onSendPrompt(strings.summarizeToday) }, label = { Text(strings.summarizeToday) })
+            AssistChip(onClick = { onSendPrompt(strings.tomorrowsPlan) }, label = { Text(strings.tomorrowsPlan) })
+            AssistChip(onClick = { onSendPrompt(strings.next7DaysPlan) }, label = { Text(strings.next7DaysPlan) })
         }
 
         LazyColumn(
@@ -784,7 +772,15 @@ fun AiScreen(
                             }
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth(0.86f)
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    clipboardManager.setText(AnnotatedString(msg.text))
+                                    onMessage("Copied")
+                                }
+                            )
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
@@ -816,12 +812,11 @@ fun AiScreen(
                 value = input,
                 onValueChange = { input = it },
                 placeholder = { Text(strings.askAiHint) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { sendPrompt(input) }),
+                singleLine = false,
+                maxLines = 4,
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = { sendPrompt(input) }, enabled = input.isNotBlank() && !isLoading) {
+            IconButton(onClick = { send() }, enabled = input.isNotBlank() && !isLoading) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = strings.send)
             }
         }
@@ -964,18 +959,6 @@ fun SettingsScreen(
                 Switch(
                     checked = settings.notificationsEnabled,
                     onCheckedChange = { onUpdateSettings(settings.copy(notificationsEnabled = it)) }
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = settings.pomoAlertMode == PomoAlertMode.NOTIFICATION,
-                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.NOTIFICATION)) },
-                    label = { Icon(Icons.Default.Notifications, contentDescription = null) }
-                )
-                FilterChip(
-                    selected = settings.pomoAlertMode == PomoAlertMode.VIBRATION,
-                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.VIBRATION)) },
-                    label = { Icon(Icons.Default.Vibration, contentDescription = null) }
                 )
             }
         }

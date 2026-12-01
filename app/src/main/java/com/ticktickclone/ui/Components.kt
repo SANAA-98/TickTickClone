@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -74,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -306,23 +308,45 @@ fun TaskCard(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     ) {
-                        OutlinedTextField(
-                            value = newSubTitle,
-                            onValueChange = { newSubTitle = it },
-                            placeholder = { Text("+ Subtask", style = MaterialTheme.typography.bodySmall) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {
-                                val t = newSubTitle.trim()
-                                if (t.isNotEmpty()) {
-                                    onAddSubtask(t)
-                                    newSubTitle = ""
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            modifier = Modifier.weight(1f).height(34.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                if (newSubTitle.isEmpty()) {
+                                    Text(
+                                        text = "+ Subtask",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            }),
-                            modifier = Modifier.weight(1f)
-                        )
+                                BasicTextField(
+                                    value = newSubTitle,
+                                    onValueChange = { newSubTitle = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = {
+                                        val t = newSubTitle.trim()
+                                        if (t.isNotEmpty()) {
+                                            onAddSubtask(t)
+                                            newSubTitle = ""
+                                        }
+                                    }),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
                         IconButton(
                             enabled = newSubTitle.isNotBlank(),
                             onClick = {
@@ -331,9 +355,10 @@ fun TaskCard(
                                     onAddSubtask(t)
                                     newSubTitle = ""
                                 }
-                            }
+                            },
+                            modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add subtask")
+                            Icon(Icons.Default.Add, contentDescription = "Add subtask", modifier = Modifier.size(18.dp))
                         }
                     }
                 }

@@ -91,8 +91,10 @@ import com.ticktickclone.ui.QuickAddDialog
 import com.ticktickclone.ui.SettingsScreen
 import com.ticktickclone.ui.TaskReportsDialog
 import com.ticktickclone.ui.TasksScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
@@ -155,6 +157,7 @@ private fun TickTickRoot() {
     var focusElapsedSeconds by remember { mutableIntStateOf(0) }
     var focusTaskId by remember { mutableStateOf<String?>(null) }
     var focusTaskTitle by remember { mutableStateOf<String?>(null) }
+    var isAiLoading by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -196,7 +199,7 @@ private fun TickTickRoot() {
                     title = strings.pomo,
                     body = resolvedFocusTitle,
                     mode = settings.pomoAlertMode,
-                    notificationsEnabled = settings.notificationsEnabled
+                    notificationsEnabled = true
                 )
                 val session = FocusSession(
                     taskId = focusTaskId,
@@ -256,6 +259,32 @@ private fun TickTickRoot() {
         BottomTab.FOCUS -> strings.focus
         BottomTab.AI -> strings.tickTickAi
         BottomTab.SETTINGS -> strings.settings
+    }
+
+    fun sendAiMessage(prompt: String) {
+        val trimmed = prompt.trim()
+        if (trimmed.isEmpty() || isAiLoading) return
+        val userMsg = ChatMessage(isUser = true, text = trimmed, timestamp = LocalDateTime.now().toString())
+        val stateWithUser = appState.copy(chatHistory = (appState.chatHistory + userMsg).takeLast(50))
+        updateState(stateWithUser)
+        isAiLoading = true
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                TickTickAiService.chatWithContext(trimmed, stateWithUser, aiConfig)
+            }
+            isAiLoading = false
+            val replyText = res.getOrNull()?.reply ?: "Error: ${res.exceptionOrNull()?.message ?: "Unknown"}"
+            val aiMsg = ChatMessage(isUser = false, text = replyText, timestamp = LocalDateTime.now().toString())
+            val latest = appState
+            val base = res.getOrNull()?.updatedState ?: latest
+            updateState(
+                base.copy(
+                    settings = latest.settings,
+                    focusSessions = latest.focusSessions,
+                    chatHistory = (latest.chatHistory + aiMsg).takeLast(50)
+                )
+            )
+        }
     }
 
     fun deleteTaskWithUndo(target: TaskItem) {
@@ -521,19 +550,10 @@ private fun TickTickRoot() {
 
                             BottomTab.AI -> AiScreen(
                                 state = appState,
-                                aiConfig = aiConfig,
+                                isLoading = isAiLoading,
                                 isVisible = currentTab == BottomTab.AI,
-                                onApplyResult = { userMsg, aiMsg, updatedState ->
-                                    val base = updatedState ?: appState
-                                    val nextHistory = (appState.chatHistory + userMsg + aiMsg).takeLast(50)
-                                    updateState(
-                                        base.copy(
-                                            settings = appState.settings,
-                                            focusSessions = appState.focusSessions,
-                                            chatHistory = nextHistory
-                                        )
-                                    )
-                                }
+                                onSendPrompt = ::sendAiMessage,
+                                onMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
 
                             BottomTab.SETTINGS -> SettingsScreen(
