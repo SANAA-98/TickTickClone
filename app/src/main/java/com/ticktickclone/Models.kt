@@ -27,6 +27,7 @@ data class TaskItem(
     val priority: Priority = Priority.NONE,
     val listId: String = "inbox",
     val isDone: Boolean = false,
+    val isPinned: Boolean = false,
     val completedAt: String? = null, // ISO LocalDateTime e.g. 2026-12-01T18:30
     val subtasks: List<Subtask> = emptyList()
 )
@@ -74,4 +75,9 @@ data class ChatMessage(
     val isUser: Boolean,
     val text: String,
     val timestamp: String
+)
+
+data class AiChatResult(
+    val reply: String,
+    val updatedState: TaskStore.AppState? = null
 )

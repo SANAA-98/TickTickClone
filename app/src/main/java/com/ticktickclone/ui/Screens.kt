@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,13 +31,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Vibration
@@ -71,7 +75,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -85,16 +88,14 @@ import com.ticktickclone.CalendarType
 import com.ticktickclone.CalendarUtils
 import com.ticktickclone.ChatMessage
 import com.ticktickclone.FocusMode
-import com.ticktickclone.FocusSession
 import com.ticktickclone.PomoAlertMode
-import com.ticktickclone.ReminderScheduler
 import com.ticktickclone.S
 import com.ticktickclone.Subtask
 import com.ticktickclone.TaskItem
+import com.ticktickclone.TaskList
 import com.ticktickclone.TaskStore
 import com.ticktickclone.TickTickAiService
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
@@ -103,9 +104,11 @@ import java.time.LocalDateTime
 @Composable
 fun TasksScreen(
     tasks: List<TaskItem>,
+    lists: List<TaskList>,
     settings: AppSettings,
     aiConfig: AiConfig,
     onUpdateTasks: (List<TaskItem>) -> Unit,
+    onDeleteTask: (TaskItem) -> Unit,
     onError: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -114,7 +117,9 @@ fun TasksScreen(
     var generatingTaskIds by remember { mutableStateOf(setOf<String>()) }
     var showCompleted by remember { mutableStateOf(false) }
     var pickingForTask by remember { mutableStateOf<TaskItem?>(null) }
-    var pickingForSubtask by remember { mutableStateOf<Pair<String, Subtask>?>(null) }
+    var editingTask by remember { mutableStateOf<TaskItem?>(null) }
+    var editingSubtask by remember { mutableStateOf<Pair<String, Subtask>?>(null) }
+    var longPressedTask by remember { mutableStateOf<TaskItem?>(null) }
 
     val activeTasks = remember(tasks) { tasks.filter { !it.isDone } }
     val completedTasks = remember(tasks) { tasks.filter { it.isDone } }
@@ -136,6 +141,8 @@ fun TasksScreen(
                     language = settings.language,
                     isExpanded = task.id in expandedTaskIds,
                     isGenerating = task.id in generatingTaskIds,
+                    onClick = { editingTask = task },
+                    onLongClick = { longPressedTask = task },
                     onToggleExpand = {
                         expandedTaskIds = if (task.id in expandedTaskIds) {
                             expandedTaskIds - task.id
@@ -167,13 +174,12 @@ fun TasksScreen(
                             } else t
                         })
                     },
+                    onEditSubtask = { sub -> editingSubtask = task.id to sub },
                     onDeleteSubtask = { subId ->
                         onUpdateTasks(tasks.map { t ->
                             if (t.id == task.id) t.copy(subtasks = t.subtasks.filterNot { it.id == subId }) else t
                         })
                     },
-                    onPickSubtaskDateTime = { sub -> pickingForSubtask = task.id to sub },
-                    onDelete = { onUpdateTasks(tasks.filterNot { it.id == task.id }) },
                     onGenerateSubtasks = {
                         if (task.id !in generatingTaskIds) {
                             generatingTaskIds = generatingTaskIds + task.id
@@ -225,6 +231,8 @@ fun TasksScreen(
                             language = settings.language,
                             isExpanded = task.id in expandedTaskIds,
                             isGenerating = false,
+                            onClick = { editingTask = task },
+                            onLongClick = { longPressedTask = task },
                             onToggleExpand = {
                                 expandedTaskIds = if (task.id in expandedTaskIds) {
                                     expandedTaskIds - task.id
@@ -251,19 +259,93 @@ fun TasksScreen(
                                     } else t
                                 })
                             },
+                            onEditSubtask = { sub -> editingSubtask = task.id to sub },
                             onDeleteSubtask = { subId ->
                                 onUpdateTasks(tasks.map { t ->
                                     if (t.id == task.id) t.copy(subtasks = t.subtasks.filterNot { it.id == subId }) else t
                                 })
                             },
-                            onPickSubtaskDateTime = { sub -> pickingForSubtask = task.id to sub },
-                            onDelete = { onUpdateTasks(tasks.filterNot { it.id == task.id }) },
                             onGenerateSubtasks = {}
                         )
                     }
                 }
             }
         }
+    }
+
+    longPressedTask?.let { target ->
+        AlertDialog(
+            onDismissRequest = { longPressedTask = null },
+            title = { Text(target.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onUpdateTasks(tasks.map {
+                                    if (it.id == target.id) it.copy(isPinned = !it.isPinned) else it
+                                })
+                                longPressedTask = null
+                            }
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.PushPin, contentDescription = null)
+                        Text(if (target.isPinned) strings.unpin else strings.pin)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onDeleteTask(target)
+                                longPressedTask = null
+                            }
+                            .padding(vertical = 10.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        Text(strings.delete, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { longPressedTask = null }) { Text(strings.cancel) }
+            }
+        )
+    }
+
+    editingTask?.let { target ->
+        EditTaskDialog(
+            task = target,
+            lists = lists,
+            calendarType = settings.calendarType,
+            language = settings.language,
+            onDismiss = { editingTask = null },
+            onSave = { updated ->
+                onUpdateTasks(tasks.map { if (it.id == updated.id) updated else it })
+                editingTask = null
+            }
+        )
+    }
+
+    editingSubtask?.let { (taskId, sub) ->
+        EditSubtaskDialog(
+            subtask = sub,
+            calendarType = settings.calendarType,
+            language = settings.language,
+            onDismiss = { editingSubtask = null },
+            onSave = { updatedSub ->
+                onUpdateTasks(tasks.map { t ->
+                    if (t.id == taskId) {
+                        t.copy(subtasks = t.subtasks.map { s -> if (s.id == updatedSub.id) updatedSub else s })
+                    } else t
+                })
+                editingSubtask = null
+            }
+        )
     }
 
     pickingForTask?.let { target ->
@@ -278,26 +360,6 @@ fun TasksScreen(
                     if (it.id == target.id) it.copy(dueDate = d, dueTime = t) else it
                 })
                 pickingForTask = null
-            }
-        )
-    }
-
-    pickingForSubtask?.let { (taskId, sub) ->
-        DateTimePickerDialog(
-            initialDate = sub.dueDate,
-            initialTime = sub.dueTime,
-            calendarType = settings.calendarType,
-            language = settings.language,
-            onDismiss = { pickingForSubtask = null },
-            onConfirm = { d, t ->
-                onUpdateTasks(tasks.map { task ->
-                    if (task.id == taskId) {
-                        task.copy(subtasks = task.subtasks.map { s ->
-                            if (s.id == sub.id) s.copy(dueDate = d, dueTime = t) else s
-                        })
-                    } else task
-                })
-                pickingForSubtask = null
             }
         )
     }
@@ -324,11 +386,11 @@ fun CalendarScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { startDate = startDate.minusDays(dayCount.toLong()) }) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = null)
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
                 }
                 TextButton(onClick = { startDate = LocalDate.now() }) { Text(strings.today) }
                 IconButton(onClick = { startDate = startDate.plusDays(dayCount.toLong()) }) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = null)
+                    Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -337,18 +399,41 @@ fun CalendarScreen(
             }
         }
 
+        // Day headers + pinned untimed tasks row
         Row(modifier = Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 6.dp)) {
             days.forEach { d ->
-                Text(
-                    text = CalendarUtils.formatDate(d.toString(), settings.calendarType, settings.language),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
-                )
+                val dayIso = d.toString()
+                val untimed = tasks.filter { it.dueDate == dayIso && it.dueTime.isNullOrBlank() }
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                    Text(
+                        text = CalendarUtils.formatDate(dayIso, settings.calendarType, settings.language),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    untimed.take(3).forEach { t ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                                .clickable { editingTask = t }
+                        ) {
+                            Text(
+                                text = t.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
+        HorizontalDivider(thickness = 1.dp)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -429,53 +514,27 @@ fun CalendarScreen(
 fun FocusScreen(
     tasks: List<TaskItem>,
     settings: AppSettings,
-    onUpdateSettings: (AppSettings) -> Unit,
-    onLogSession: (FocusSession) -> Unit
+    focusMode: FocusMode,
+    isRunning: Boolean,
+    elapsedSeconds: Int,
+    selectedTaskTitle: String,
+    onSelectMode: (FocusMode) -> Unit,
+    onToggleRunning: () -> Unit,
+    onFinish: () -> Unit,
+    onReset: () -> Unit,
+    onSelectTask: (id: String?, title: String) -> Unit,
+    onUpdateSettings: (AppSettings) -> Unit
 ) {
-    val context = LocalContext.current
     val strings = S(settings.language)
-    var mode by remember { mutableStateOf(FocusMode.POMO) }
-    var isRunning by remember { mutableStateOf(false) }
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
-    var selectedTask by remember { mutableStateOf<TaskItem?>(null) }
-    var customFocusTitle by remember { mutableStateOf(strings.focus) }
     var showTaskPicker by remember { mutableStateOf(false) }
 
     val totalPomoSeconds = settings.pomoFocusMinutes * 60
-
-    LaunchedEffect(isRunning, mode, totalPomoSeconds) {
-        while (isRunning) {
-            delay(1000L)
-            elapsedSeconds++
-            if (mode == FocusMode.POMO && elapsedSeconds >= totalPomoSeconds) {
-                isRunning = false
-                ReminderScheduler.notifyPomo(
-                    context = context,
-                    title = strings.pomo,
-                    body = selectedTask?.title ?: customFocusTitle,
-                    mode = settings.pomoAlertMode,
-                    notificationsEnabled = settings.notificationsEnabled
-                )
-                onLogSession(
-                    FocusSession(
-                        taskId = selectedTask?.id,
-                        taskTitle = selectedTask?.title ?: customFocusTitle,
-                        mode = mode,
-                        durationSeconds = elapsedSeconds,
-                        completedAt = LocalDateTime.now().toString().take(16)
-                    )
-                )
-                elapsedSeconds = 0
-            }
-        }
-    }
-
-    val displaySeconds = if (mode == FocusMode.POMO) {
+    val displaySeconds = if (focusMode == FocusMode.POMO) {
         (totalPomoSeconds - elapsedSeconds).coerceAtLeast(0)
     } else {
         elapsedSeconds
     }
-    val progress = if (mode == FocusMode.POMO && totalPomoSeconds > 0) {
+    val progress = if (focusMode == FocusMode.POMO && totalPomoSeconds > 0) {
         1f - (elapsedSeconds.toFloat() / totalPomoSeconds.toFloat())
     } else {
         ((elapsedSeconds % 60) / 60f)
@@ -486,22 +545,22 @@ fun FocusScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        TabRow(selectedTabIndex = if (mode == FocusMode.POMO) 0 else 1) {
+        TabRow(selectedTabIndex = if (focusMode == FocusMode.POMO) 0 else 1) {
             Tab(
-                selected = mode == FocusMode.POMO,
-                onClick = { isRunning = false; elapsedSeconds = 0; mode = FocusMode.POMO },
+                selected = focusMode == FocusMode.POMO,
+                onClick = { onSelectMode(FocusMode.POMO) },
                 text = { Text(strings.pomo) }
             )
             Tab(
-                selected = mode == FocusMode.STOPWATCH,
-                onClick = { isRunning = false; elapsedSeconds = 0; mode = FocusMode.STOPWATCH },
+                selected = focusMode == FocusMode.STOPWATCH,
+                onClick = { onSelectMode(FocusMode.STOPWATCH) },
                 text = { Text(strings.stopwatch) }
             )
         }
 
         AssistChip(
             onClick = { showTaskPicker = true },
-            label = { Text("${strings.focus} > ${selectedTask?.title ?: customFocusTitle}") }
+            label = { Text("${strings.focus} > $selectedTaskTitle") }
         )
 
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(210.dp)) {
@@ -531,66 +590,51 @@ fun FocusScreen(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { isRunning = !isRunning }) {
+            Button(onClick = onToggleRunning) {
                 Icon(if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text(if (isRunning) strings.pause else strings.start)
             }
             if (elapsedSeconds > 0) {
-                OutlinedButton(onClick = {
-                    isRunning = false
-                    onLogSession(
-                        FocusSession(
-                            taskId = selectedTask?.id,
-                            taskTitle = selectedTask?.title ?: customFocusTitle,
-                            mode = mode,
-                            durationSeconds = elapsedSeconds,
-                            completedAt = LocalDateTime.now().toString().take(16)
-                        )
-                    )
-                    elapsedSeconds = 0
-                }) {
+                OutlinedButton(onClick = onFinish) {
                     Icon(Icons.Default.Stop, contentDescription = null)
                     Spacer(Modifier.width(4.dp))
                     Text(strings.finish)
                 }
             }
-            IconButton(onClick = { isRunning = false; elapsedSeconds = 0 }) {
+            IconButton(onClick = onReset) {
                 Icon(Icons.Default.Refresh, contentDescription = strings.reset)
             }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = settings.pomoAlertMode == PomoAlertMode.NOTIFICATION,
-                onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.NOTIFICATION)) },
-                leadingIcon = { Icon(Icons.Default.Notifications, contentDescription = null) },
-                label = { Text(strings.notifications) }
-            )
-            FilterChip(
-                selected = settings.pomoAlertMode == PomoAlertMode.VIBRATION,
-                onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.VIBRATION)) },
-                leadingIcon = { Icon(Icons.Default.Vibration, contentDescription = null) },
-                label = { Text(strings.pomoAlert) }
-            )
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15, 25, 45).forEach { mins ->
+        if (focusMode == FocusMode.POMO) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
-                    selected = settings.pomoFocusMinutes == mins,
-                    onClick = { onUpdateSettings(settings.copy(pomoFocusMinutes = mins)) },
-                    label = { Text("${mins}m") }
+                    selected = settings.pomoAlertMode == PomoAlertMode.NOTIFICATION,
+                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.NOTIFICATION)) },
+                    label = { Icon(Icons.Default.Notifications, contentDescription = null) }
                 )
+                FilterChip(
+                    selected = settings.pomoAlertMode == PomoAlertMode.VIBRATION,
+                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.VIBRATION)) },
+                    label = { Icon(Icons.Default.Vibration, contentDescription = null) }
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(15, 25, 45).forEach { mins ->
+                    FilterChip(
+                        selected = settings.pomoFocusMinutes == mins,
+                        onClick = { onUpdateSettings(settings.copy(pomoFocusMinutes = mins)) },
+                        label = { Text("${mins}m") }
+                    )
+                }
             }
         }
     }
 
     if (showTaskPicker) {
-        var customInput by remember { mutableStateOf(customFocusTitle) }
+        var customInput by remember { mutableStateOf(selectedTaskTitle) }
         AlertDialog(
             onDismissRequest = { showTaskPicker = false },
             title = { Text(strings.focus) },
@@ -609,7 +653,7 @@ fun FocusScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        selectedTask = t
+                                        onSelectTask(t.id, t.title)
                                         showTaskPicker = false
                                     }
                                     .padding(vertical = 8.dp)
@@ -620,8 +664,7 @@ fun FocusScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    selectedTask = null
-                    customFocusTitle = customInput.trim().ifEmpty { strings.focus }
+                    onSelectTask(null, customInput.trim().ifEmpty { strings.focus })
                     showTaskPicker = false
                 }) { Text(strings.save) }
             },
@@ -636,37 +679,50 @@ fun FocusScreen(
 fun AiScreen(
     state: TaskStore.AppState,
     aiConfig: AiConfig,
-    onAppendMessages: (List<ChatMessage>) -> Unit
+    isVisible: Boolean,
+    onApplyResult: (userMsg: ChatMessage, aiMsg: ChatMessage, updatedState: TaskStore.AppState?) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val strings = S(state.settings.language)
+    val listState = rememberLazyListState()
     var input by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.chatHistory.size, isVisible) {
+        if (isVisible && state.chatHistory.isNotEmpty()) {
+            listState.animateScrollToItem(state.chatHistory.lastIndex)
+        }
+    }
 
     fun sendPrompt(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isLoading) return
         val nowStr = LocalDateTime.now().toString().take(16)
         val userMsg = ChatMessage(isUser = true, text = trimmed, timestamp = nowStr)
-        onAppendMessages(listOf(userMsg))
+        val stateWithUser = state.copy(chatHistory = state.chatHistory + userMsg)
         input = ""
         isLoading = true
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                TickTickAiService.chatWithContext(trimmed, state, aiConfig)
+                TickTickAiService.chatWithContext(trimmed, stateWithUser, aiConfig)
             }
             isLoading = false
-            val replyText = res.getOrElse { "Error: ${it.message ?: "Unknown"}" }
+            val replyText = res.getOrNull()?.reply ?: "Error: ${res.exceptionOrNull()?.message ?: "Unknown"}"
             val aiMsg = ChatMessage(
                 isUser = false,
                 text = replyText,
                 timestamp = LocalDateTime.now().toString().take(16)
             )
-            onAppendMessages(listOf(aiMsg))
+            onApplyResult(userMsg, aiMsg, res.getOrNull()?.updatedState)
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .padding(12.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -677,6 +733,7 @@ fun AiScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -730,6 +787,42 @@ fun AiScreen(
 }
 
 @Composable
+private fun SettingsSection(
+    title: String,
+    initiallyExpanded: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded }
+            ) {
+                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(
     context: Context,
     state: TaskStore.AppState,
@@ -739,12 +832,15 @@ fun SettingsScreen(
     onSaveAiConfig: (AiConfig) -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val settings = state.settings
     val strings = S(settings.language)
 
     var apiKey by remember(aiConfig) { mutableStateOf(aiConfig.apiKey) }
     var baseUrl by remember(aiConfig) { mutableStateOf(aiConfig.baseUrl) }
     var model by remember(aiConfig) { mutableStateOf(aiConfig.model) }
+    var testingConnection by remember { mutableStateOf(false) }
+    var connectionStatus by remember { mutableStateOf<String?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -777,103 +873,156 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(strings.theme, style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppThemeMode.entries.forEach { mode ->
+        SettingsSection(title = strings.sectionAppearance, initiallyExpanded = true) {
+            Text(strings.theme, style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = settings.theme == mode,
+                        onClick = { onUpdateSettings(settings.copy(theme = mode)) },
+                        label = { Text(mode.name) }
+                    )
+                }
+            }
+        }
+
+        SettingsSection(title = strings.sectionCalendarTime) {
+            Text(strings.language, style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = settings.language == lang,
+                        onClick = { onUpdateSettings(settings.copy(language = lang)) },
+                        label = { Text(lang.name) }
+                    )
+                }
+            }
+            Text(strings.calendarType, style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CalendarType.entries.forEach { cal ->
+                    FilterChip(
+                        selected = settings.calendarType == cal,
+                        onClick = { onUpdateSettings(settings.copy(calendarType = cal)) },
+                        label = { Text(cal.name) }
+                    )
+                }
+            }
+        }
+
+        SettingsSection(title = strings.sectionNotifications) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(strings.notifications, style = MaterialTheme.typography.bodyMedium)
+                Switch(
+                    checked = settings.notificationsEnabled,
+                    onCheckedChange = { onUpdateSettings(settings.copy(notificationsEnabled = it)) }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
-                    selected = settings.theme == mode,
-                    onClick = { onUpdateSettings(settings.copy(theme = mode)) },
-                    label = { Text(mode.name) }
+                    selected = settings.pomoAlertMode == PomoAlertMode.NOTIFICATION,
+                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.NOTIFICATION)) },
+                    label = { Icon(Icons.Default.Notifications, contentDescription = null) }
+                )
+                FilterChip(
+                    selected = settings.pomoAlertMode == PomoAlertMode.VIBRATION,
+                    onClick = { onUpdateSettings(settings.copy(pomoAlertMode = PomoAlertMode.VIBRATION)) },
+                    label = { Icon(Icons.Default.Vibration, contentDescription = null) }
                 )
             }
         }
 
-        Text(strings.language, style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppLanguage.entries.forEach { lang ->
-                FilterChip(
-                    selected = settings.language == lang,
-                    onClick = { onUpdateSettings(settings.copy(language = lang)) },
-                    label = { Text(lang.name) }
-                )
+        SettingsSection(title = strings.sectionDataBackup) {
+            Text(strings.retention, style = MaterialTheme.typography.labelMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 7, 30, 90).forEach { days ->
+                    FilterChip(
+                        selected = settings.retentionDays == days,
+                        onClick = { onUpdateSettings(settings.copy(retentionDays = days)) },
+                        label = { Text(if (days == 0) strings.never else "${days}d") }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { exportLauncher.launch("ticktick_backup.json") }) {
+                    Text(strings.exportData)
+                }
+                OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
+                    Text(strings.importData)
+                }
             }
         }
 
-        Text(strings.calendarType, style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CalendarType.entries.forEach { cal ->
-                FilterChip(
-                    selected = settings.calendarType == cal,
-                    onClick = { onUpdateSettings(settings.copy(calendarType = cal)) },
-                    label = { Text(cal.name) }
-                )
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(strings.notifications, style = MaterialTheme.typography.titleSmall)
-            Switch(
-                checked = settings.notificationsEnabled,
-                onCheckedChange = { onUpdateSettings(settings.copy(notificationsEnabled = it)) }
+        SettingsSection(title = strings.sectionTickTickAi) {
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API Key") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
             )
-        }
-
-        Text(strings.retention, style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0, 7, 30, 90).forEach { days ->
-                FilterChip(
-                    selected = settings.retentionDays == days,
-                    onClick = { onUpdateSettings(settings.copy(retentionDays = days)) },
-                    label = { Text(if (days == 0) strings.never else "${days}d") }
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                label = { Text("Base URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text("Model") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(onClick = {
+                    onSaveAiConfig(AiConfig(apiKey = apiKey, baseUrl = baseUrl, model = model))
+                    onMessage(strings.save)
+                }) {
+                    Text(strings.save)
+                }
+                OutlinedButton(
+                    enabled = !testingConnection,
+                    onClick = {
+                        val cfg = AiConfig(apiKey = apiKey, baseUrl = baseUrl, model = model)
+                        onSaveAiConfig(cfg)
+                        testingConnection = true
+                        connectionStatus = null
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                TickTickAiService.testConnection(cfg)
+                            }
+                            testingConnection = false
+                            connectionStatus = if (res.isSuccess) strings.connectionOk
+                            else "${strings.connectionFailed}: ${res.exceptionOrNull()?.message.orEmpty()}"
+                        }
+                    }
+                ) {
+                    if (testingConnection) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text(strings.testConnection)
+                    }
+                }
+            }
+            connectionStatus?.let { status ->
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (status == strings.connectionOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                 )
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { exportLauncher.launch("ticktick_backup.json") }) {
-                Text(strings.exportData)
-            }
-            OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) }) {
-                Text(strings.importData)
-            }
-        }
-
-        HorizontalDivider()
-        Text(strings.aiSettings, style = MaterialTheme.typography.titleSmall)
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            label = { Text("API Key") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = baseUrl,
-            onValueChange = { baseUrl = it },
-            label = { Text("Base URL") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = model,
-            onValueChange = { model = it },
-            label = { Text("Model") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(onClick = {
-            onSaveAiConfig(AiConfig(apiKey = apiKey, baseUrl = baseUrl, model = model))
-            onMessage("AI Settings saved")
-        }) {
-            Text(strings.save)
         }
     }
 }

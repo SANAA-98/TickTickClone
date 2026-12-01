@@ -9,6 +9,7 @@ import java.time.LocalDate
 object TaskStore {
     private const val DATA_FILE = "ticktick_data.json"
     private const val PREFS_NAME = "ticktick_ai_prefs"
+    private const val MAX_CHAT_HISTORY = 50
 
     data class AppState(
         val lists: List<TaskList>,
@@ -26,8 +27,8 @@ object TaskStore {
         ),
         tasks = listOf(
             TaskItem(
-                title = "Try TickTick AI ✨ to break down a goal",
-                notes = "Tap the AI sparkle icon on any task or open TickTick AI.",
+                title = "Try TickTick AI to break down a goal",
+                notes = "Tap the AI icon on any task or open TickTick AI.",
                 dueDate = today.toString(),
                 priority = Priority.HIGH,
                 listId = "inbox",
@@ -80,6 +81,7 @@ object TaskStore {
                     .put("priority", task.priority.name)
                     .put("listId", task.listId)
                     .put("isDone", task.isDone)
+                    .put("isPinned", task.isPinned)
                     .put("completedAt", task.completedAt ?: JSONObject.NULL)
                     .put("subtasks", subArr)
             )
@@ -109,7 +111,7 @@ object TaskStore {
             .put("retentionDays", state.settings.retentionDays)
 
         val chatArr = JSONArray()
-        state.chatHistory.forEach { msg ->
+        state.chatHistory.takeLast(MAX_CHAT_HISTORY).forEach { msg ->
             chatArr.put(
                 JSONObject()
                     .put("id", msg.id)
@@ -169,6 +171,7 @@ object TaskStore {
                         priority = priority,
                         listId = obj.optString("listId", "inbox"),
                         isDone = obj.optBoolean("isDone", false),
+                        isPinned = obj.optBoolean("isPinned", false),
                         completedAt = obj.optNullableString("completedAt"),
                         subtasks = subs
                     )
@@ -222,7 +225,7 @@ object TaskStore {
                     )
                 )
             }
-        }
+        }.takeLast(MAX_CHAT_HISTORY)
 
         return AppState(
             lists = lists.ifEmpty { defaultState().lists },
@@ -263,7 +266,12 @@ object TaskStore {
     }
 
     fun save(context: Context, state: AppState) {
-        File(context.filesDir, DATA_FILE).writeText(encodeState(state))
+        val capped = if (state.chatHistory.size > MAX_CHAT_HISTORY) {
+            state.copy(chatHistory = state.chatHistory.takeLast(MAX_CHAT_HISTORY))
+        } else {
+            state
+        }
+        File(context.filesDir, DATA_FILE).writeText(encodeState(capped))
     }
 
     fun save(context: Context, lists: List<TaskList>, tasks: List<TaskItem>) {

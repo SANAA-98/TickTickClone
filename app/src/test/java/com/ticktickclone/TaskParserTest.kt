@@ -1,6 +1,8 @@
 package com.ticktickclone
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +23,13 @@ class TaskParserTest {
         assertEquals(LocalDate.of(2026, 12, 5), sat)
         // From Saturday -> following Saturday (+7 days)
         assertEquals(LocalDate.of(2026, 12, 12), CalendarUtils.nextSaturday(sat))
+    }
+
+    @Test
+    fun strings_faInboxAndDeleteListMessage() {
+        val fa = S(AppLanguage.FA)
+        assertEquals("Inbox", fa.inbox)
+        assertTrue(fa.deleteListMessage.endsWith("؟"))
     }
 
     @Test
@@ -130,23 +139,55 @@ class TaskParserTest {
         )
         val cfg = AiConfig(apiKey = "")
 
-        val todayReply = TickTickAiService.chatWithContext("Summarize Today", state, cfg, fixedToday).getOrThrow()
+        val todayReply = TickTickAiService.chatWithContext("Summarize Today", state, cfg, fixedToday).getOrThrow().reply
         assertTrue(todayReply.contains("Today's Summary"))
         assertTrue(todayReply.contains("Completed today: 1 | Focus: 25m"))
         assertTrue(todayReply.contains("Ship v2"))
+        assertFalse(todayReply.contains("<ACTIONS>"))
+        assertFalse(todayReply.contains("**"))
 
-        val next7Reply = TickTickAiService.chatWithContext("Next 7 Days", state, cfg, fixedToday).getOrThrow()
+        val next7Reply = TickTickAiService.chatWithContext("Next 7 Days", state, cfg, fixedToday).getOrThrow().reply
         assertTrue(next7Reply.contains("Next 7 Days (2 tasks)"))
         assertTrue(next7Reply.contains("Write docs"))
 
-        val lastWeekReply = TickTickAiService.chatWithContext("Last Week", state, cfg, fixedToday).getOrThrow()
+        val lastWeekReply = TickTickAiService.chatWithContext("Last Week", state, cfg, fixedToday).getOrThrow().reply
         assertTrue(lastWeekReply.contains("Last 7 Days"))
         assertTrue(lastWeekReply.contains("Tasks completed: 1"))
         assertTrue(lastWeekReply.contains("Total focus: 25m"))
     }
 
     @Test
-    fun taskStore_encodeDecodeState_roundTripsAllV2Fields() {
+    fun chatWithContext_offlineAddAndCompleteActions_updateStateWithoutActionsOrMarkdown() {
+        val state = TaskStore.AppState(
+            lists = listOf(TaskList("inbox", "Inbox")),
+            tasks = listOf(
+                TaskItem(id = "1", title = "Ship v3", dueDate = "2026-12-01")
+            ),
+            settings = AppSettings(language = AppLanguage.EN, calendarType = CalendarType.GREGORIAN)
+        )
+        val cfg = AiConfig(apiKey = "")
+
+        val addRes = TickTickAiService.chatWithContext("add Buy coffee tomorrow !high", state, cfg, fixedToday).getOrThrow()
+        assertNotNull(addRes.updatedState)
+        assertEquals(2, addRes.updatedState!!.tasks.size)
+        val added = addRes.updatedState!!.tasks.last()
+        assertEquals("Buy coffee", added.title)
+        assertEquals("2026-12-02", added.dueDate)
+        assertEquals(Priority.HIGH, added.priority)
+        assertFalse(addRes.reply.contains("<ACTIONS>"))
+        assertFalse(addRes.reply.contains("**"))
+
+        val completeRes = TickTickAiService.chatWithContext("complete Ship v3", state, cfg, fixedToday).getOrThrow()
+        assertNotNull(completeRes.updatedState)
+        val completed = completeRes.updatedState!!.tasks.first()
+        assertTrue(completed.isDone)
+        assertTrue(completed.completedAt?.startsWith("2026-12-01") == true)
+        assertFalse(completeRes.reply.contains("<ACTIONS>"))
+        assertFalse(completeRes.reply.contains("##"))
+    }
+
+    @Test
+    fun taskStore_encodeDecodeState_roundTripsAllFieldsIncludingIsPinned() {
         val state = TaskStore.AppState(
             lists = listOf(TaskList("inbox", "Inbox"), TaskList("study", "Study")),
             tasks = listOf(
@@ -160,6 +201,7 @@ class TaskParserTest {
                     priority = Priority.HIGH,
                     listId = "study",
                     isDone = false,
+                    isPinned = true,
                     completedAt = null,
                     subtasks = listOf(
                         Subtask(id = "s1", title = "Write parser tests", isDone = true, dueDate = "2026-12-01", dueTime = "18:00"),
@@ -173,6 +215,7 @@ class TaskParserTest {
                     priority = Priority.LOW,
                     listId = "inbox",
                     isDone = true,
+                    isPinned = false,
                     completedAt = "2026-12-01T12:15"
                 )
             ),
@@ -206,6 +249,26 @@ class TaskParserTest {
         val decoded = TaskStore.decodeState(json)
 
         assertEquals(state, decoded)
+        assertTrue(decoded.tasks[0].isPinned)
+        assertFalse(decoded.tasks[1].isPinned)
+    }
+
+    @Test
+    fun taskStore_chatHistory_isCappedAt50Messages() {
+        val messages = (0 until 51).map { i ->
+            ChatMessage(id = "m$i", isUser = i % 2 == 0, text = "msg $i", timestamp = "2026-12-01T10:00")
+        }
+        val state = TaskStore.AppState(
+            lists = listOf(TaskList("inbox", "Inbox")),
+            tasks = emptyList(),
+            chatHistory = messages
+        )
+
+        val decoded = TaskStore.decodeState(TaskStore.encodeState(state))
+
+        assertEquals(50, decoded.chatHistory.size)
+        assertEquals("m1", decoded.chatHistory.first().id)
+        assertEquals("m50", decoded.chatHistory.last().id)
     }
 
     @Test
