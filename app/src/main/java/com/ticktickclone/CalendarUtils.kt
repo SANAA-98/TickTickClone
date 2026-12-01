@@ -45,6 +45,8 @@ data class AppStrings(
     val totalFocusMinutes: String,
     val focusReports: String,
     val taskReports: String,
+    val dailyTotals: String,
+    val individualSessions: String,
     val noTasks: String,
     val askAiHint: String,
     val send: String,
@@ -113,6 +115,8 @@ private val EN_STRINGS = AppStrings(
     totalFocusMinutes = "Focus Minutes",
     focusReports = "Focus Reports",
     taskReports = "Task Reports",
+    dailyTotals = "Daily Totals",
+    individualSessions = "Individual Sessions",
     noTasks = "No tasks here",
     askAiHint = "Ask TickTick AI...",
     send = "Send",
@@ -181,6 +185,8 @@ private val FA_STRINGS = AppStrings(
     totalFocusMinutes = "دقایق تمرکز",
     focusReports = "گزارش‌های تمرکز",
     taskReports = "گزارش‌های کارها",
+    dailyTotals = "مجموع روزانه",
+    individualSessions = "جلسات فردی",
     noTasks = "کاری وجود ندارد",
     askAiHint = "از هوش مصنوعی بپرسید...",
     send = "ارسال",
@@ -232,6 +238,8 @@ object CalendarUtils {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     )
+    private val weekDaysFa = listOf("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنج‌شنبه", "جمعه")
+    private val weekDaysEn = listOf("Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri")
 
     fun toJalali(date: LocalDate): JalaliDate {
         val gy = date.year
@@ -321,6 +329,21 @@ object CalendarUtils {
             return "$d $t"
         }
         return formatDate(isoDateTime, calendarType, language)
+    }
+
+    fun formatDayHeader(isoDate: String, calendarType: CalendarType, language: AppLanguage): String {
+        val date = runCatching { LocalDate.parse(isoDate.take(10)) }.getOrNull() ?: return isoDate
+        val idx = (date.dayOfWeek.value + 1) % 7 // Saturday = 0 .. Friday = 6
+        val dayName = if (language == AppLanguage.FA) weekDaysFa[idx] else weekDaysEn[idx]
+        val formatted = formatDate(isoDate, calendarType, language)
+        return if (language == AppLanguage.FA) "$dayName $formatted" else "$dayName, $formatted"
+    }
+
+    fun formatTimeFromIso(isoDateTime: String): String {
+        val dt = runCatching { LocalDateTime.parse(isoDateTime) }.getOrNull()
+        if (dt != null) return "%02d:%02d".format(dt.hour, dt.minute)
+        val afterT = isoDateTime.substringAfter('T', "")
+        return if (afterT.length >= 5 && afterT[2] == ':') afterT.substring(0, 5) else ""
     }
 
     fun nextSaturday(from: LocalDate = LocalDate.now()): LocalDate {

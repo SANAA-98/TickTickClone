@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -96,18 +97,18 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
 
-private val OrangePrimary = Color(0xFFFF6D00)
-private val LightOrangeScheme = lightColorScheme(
-    primary = OrangePrimary,
+private val BrandPrimary = Color(0xFF337196)
+private val LightBrandScheme = lightColorScheme(
+    primary = BrandPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE0B2),
-    onPrimaryContainer = Color(0xFF4E2600)
+    primaryContainer = Color(0xFFD0E4F2),
+    onPrimaryContainer = Color(0xFF0A2E44)
 )
-private val DarkOrangeScheme = darkColorScheme(
-    primary = OrangePrimary,
+private val DarkBrandScheme = darkColorScheme(
+    primary = BrandPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF5D2900),
-    onPrimaryContainer = Color(0xFFFFE0B2)
+    primaryContainer = Color(0xFF1F4B66),
+    onPrimaryContainer = Color(0xFFD0E4F2)
 )
 
 private enum class BottomTab { TASKS, CALENDAR, FOCUS, AI, SETTINGS }
@@ -257,7 +258,21 @@ private fun TickTickRoot() {
         BottomTab.SETTINGS -> strings.settings
     }
 
-    MaterialTheme(colorScheme = if (darkTheme) DarkOrangeScheme else LightOrangeScheme) {
+    fun deleteTaskWithUndo(target: TaskItem) {
+        updateState(appState.copy(tasks = appState.tasks.filterNot { it.id == target.id }))
+        scope.launch {
+            val res = snackbarHostState.showSnackbar(
+                message = "${strings.delete}: ${target.title}",
+                actionLabel = strings.undo,
+                duration = SnackbarDuration.Short
+            )
+            if (res == SnackbarResult.ActionPerformed) {
+                updateState(appState.copy(tasks = listOf(target) + appState.tasks))
+            }
+        }
+    }
+
+    MaterialTheme(colorScheme = if (darkTheme) DarkBrandScheme else LightBrandScheme) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
@@ -437,7 +452,12 @@ private fun TickTickRoot() {
                         }
                     }
                 ) { innerPadding ->
-                    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
+                    ) {
                         when (currentTab) {
                             BottomTab.TASKS -> TasksScreen(
                                 tasks = filteredTasks,
@@ -450,26 +470,15 @@ private fun TickTickRoot() {
                                     val keptOther = appState.tasks.filterNot { it.id in filteredIds }
                                     updateState(appState.copy(tasks = updatedById.values.toList() + keptOther))
                                 },
-                                onDeleteTask = { target ->
-                                    updateState(appState.copy(tasks = appState.tasks.filterNot { it.id == target.id }))
-                                    scope.launch {
-                                        val res = snackbarHostState.showSnackbar(
-                                            message = "${strings.delete}: ${target.title}",
-                                            actionLabel = strings.undo,
-                                            duration = SnackbarDuration.Short
-                                        )
-                                        if (res == SnackbarResult.ActionPerformed) {
-                                            updateState(appState.copy(tasks = listOf(target) + appState.tasks))
-                                        }
-                                    }
-                                },
+                                onDeleteTask = ::deleteTaskWithUndo,
                                 onError = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
 
                             BottomTab.CALENDAR -> CalendarScreen(
                                 tasks = appState.tasks,
                                 settings = settings,
-                                onUpdateTasks = { updateState(appState.copy(tasks = it)) }
+                                onUpdateTasks = { updateState(appState.copy(tasks = it)) },
+                                onDeleteTask = ::deleteTaskWithUndo
                             )
 
                             BottomTab.FOCUS -> FocusScreen(
@@ -612,41 +621,46 @@ private fun TickTickRoot() {
             }
 
             listToDelete?.let { targetList ->
+                fun performListDelete(moveToInbox: Boolean) {
+                    val prevLists = appState.lists
+                    val prevTasks = appState.tasks
+                    val nextTasks = if (moveToInbox) {
+                        prevTasks.map { if (it.listId == targetList.id) it.copy(listId = "inbox") else it }
+                    } else {
+                        prevTasks.filterNot { it.listId == targetList.id }
+                    }
+                    updateState(
+                        appState.copy(
+                            lists = prevLists.filterNot { it.id == targetList.id },
+                            tasks = nextTasks
+                        )
+                    )
+                    if (taskFilter == TaskFilter.ListView(targetList.id)) {
+                        taskFilter = TaskFilter.ListView("inbox")
+                    }
+                    listToDelete = null
+                    scope.launch {
+                        val res = snackbarHostState.showSnackbar(
+                            message = "${strings.delete}: ${targetList.name}",
+                            actionLabel = strings.undo,
+                            duration = SnackbarDuration.Short
+                        )
+                        if (res == SnackbarResult.ActionPerformed) {
+                            updateState(appState.copy(lists = prevLists, tasks = prevTasks))
+                        }
+                    }
+                }
+
                 AlertDialog(
                     onDismissRequest = { listToDelete = null },
                     title = { Text("${strings.delete}: ${targetList.name}") },
                     text = { Text(strings.deleteListMessage) },
                     confirmButton = {
-                        Button(onClick = {
-                            val movedTasks = appState.tasks.map {
-                                if (it.listId == targetList.id) it.copy(listId = "inbox") else it
-                            }
-                            updateState(
-                                appState.copy(
-                                    lists = appState.lists.filterNot { it.id == targetList.id },
-                                    tasks = movedTasks
-                                )
-                            )
-                            if (taskFilter == TaskFilter.ListView(targetList.id)) {
-                                taskFilter = TaskFilter.ListView("inbox")
-                            }
-                            listToDelete = null
-                        }) { Text(strings.inbox) }
+                        Button(onClick = { performListDelete(moveToInbox = true) }) { Text(strings.inbox) }
                     },
                     dismissButton = {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                updateState(
-                                    appState.copy(
-                                        lists = appState.lists.filterNot { it.id == targetList.id },
-                                        tasks = appState.tasks.filterNot { it.listId == targetList.id }
-                                    )
-                                )
-                                if (taskFilter == TaskFilter.ListView(targetList.id)) {
-                                    taskFilter = TaskFilter.ListView("inbox")
-                                }
-                                listToDelete = null
-                            }) { Text(strings.delete) }
+                            OutlinedButton(onClick = { performListDelete(moveToInbox = false) }) { Text(strings.delete) }
                             TextButton(onClick = { listToDelete = null }) { Text(strings.cancel) }
                         }
                     }

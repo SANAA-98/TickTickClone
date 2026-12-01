@@ -93,7 +93,9 @@ object ReminderScheduler {
     ) {
         if (mode == PomoAlertMode.VIBRATION) {
             vibrateShort(context)
-        } else if (notificationsEnabled) {
+        } else {
+            // Pomo alert mode is independent of global task notificationsEnabled;
+            // showNotification checks POST_NOTIFICATIONS permission on API 33+.
             ReminderReceiver.showNotification(
                 context = context,
                 title = title,

@@ -28,6 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -249,7 +251,10 @@ fun TaskCard(
             }
 
             AnimatedVisibility(visible = isExpanded) {
-                Column(modifier = Modifier.padding(start = 28.dp, top = 4.dp)) {
+                Column(
+                    modifier = Modifier.padding(start = 24.dp, top = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     task.subtasks.forEach { sub ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -257,15 +262,21 @@ fun TaskCard(
                                 .fillMaxWidth()
                                 .alpha(if (sub.isDone) 0.5f else 1f)
                                 .clickable { onEditSubtask(sub) }
+                                .padding(vertical = 2.dp)
                         ) {
-                            Checkbox(
-                                checked = sub.isDone,
-                                onCheckedChange = { onToggleSubtask(sub.id) }
+                            Icon(
+                                imageVector = if (sub.isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = if (sub.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { onToggleSubtask(sub.id) }
                             )
+                            Spacer(Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = sub.title,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     textDecoration = if (sub.isDone) TextDecoration.LineThrough else TextDecoration.None
                                 )
                                 if (sub.dueDate != null || sub.dueTime != null) {
@@ -282,12 +293,12 @@ fun TaskCard(
                             }
                             IconButton(
                                 onClick = { onDeleteSubtask(sub.id) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(24.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = strings.delete,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
                         }
@@ -295,7 +306,7 @@ fun TaskCard(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     ) {
                         OutlinedTextField(
                             value = newSubTitle,
@@ -342,7 +353,6 @@ fun EditTaskDialog(
 ) {
     val strings = S(language)
     var title by remember { mutableStateOf(task.title) }
-    var notes by remember { mutableStateOf(task.notes) }
     var dueDate by remember { mutableStateOf(task.dueDate) }
     var dueTime by remember { mutableStateOf(task.dueTime) }
     var priority by remember { mutableStateOf(task.priority) }
@@ -358,12 +368,6 @@ fun EditTaskDialog(
                     value = title,
                     onValueChange = { title = it },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(
@@ -405,7 +409,6 @@ fun EditTaskDialog(
                     onSave(
                         task.copy(
                             title = title.trim(),
-                            notes = notes.trim(),
                             dueDate = dueDate,
                             dueTime = dueTime,
                             priority = priority,
@@ -843,13 +846,18 @@ fun TaskReportsDialog(
 ) {
     val strings = S(language)
     val completedTasks = remember(tasks) { tasks.filter { it.isDone } }
+    val grouped = remember(completedTasks) {
+        completedTasks
+            .groupBy { (it.completedAt ?: it.dueDate ?: "").take(10) }
+            .toSortedMap(compareByDescending { it })
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.taskReports) },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(300.dp),
+                modifier = Modifier.fillMaxWidth().height(320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 item {
@@ -859,14 +867,38 @@ fun TaskReportsDialog(
                     )
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                 }
-                items(completedTasks, key = { it.id }) { task ->
-                    Column {
-                        Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                grouped.forEach { (dayIso, dayTasks) ->
+                    item(key = "hdr_$dayIso") {
                         Text(
-                            text = CalendarUtils.formatDateTime(task.completedAt ?: task.dueDate, calendarType, language),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = if (dayIso.isNotBlank()) CalendarUtils.formatDayHeader(dayIso, calendarType, language) else "-",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp)
                         )
+                    }
+                    items(dayTasks, key = { it.id }) { task ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = task.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val timeStr = CalendarUtils.formatTimeFromIso(task.completedAt ?: "")
+                            if (timeStr.isNotEmpty()) {
+                                Text(
+                                    text = timeStr,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -875,6 +907,17 @@ fun TaskReportsDialog(
             OutlinedButton(onClick = onDismiss) { Text(strings.cancel) }
         }
     )
+}
+
+private fun formatDuration(seconds: Int): String {
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    val s = seconds % 60
+    return when {
+        h > 0 -> "${h}h ${m}m ${s}s"
+        m > 0 -> "${m}m ${s}s"
+        else -> "${s}s"
+    }
 }
 
 @Composable
@@ -886,14 +929,19 @@ fun FocusReportsDialog(
 ) {
     val strings = S(language)
     val totalFocusMinutes = remember(focusSessions) { focusSessions.sumOf { it.durationSeconds } / 60 }
+    val grouped = remember(focusSessions) {
+        focusSessions
+            .groupBy { it.completedAt.take(10) }
+            .toSortedMap(compareByDescending { it })
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.focusReports) },
         text = {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(300.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 item {
                     Text(
@@ -902,18 +950,60 @@ fun FocusReportsDialog(
                     )
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                 }
-                items(focusSessions.reversed(), key = { it.id }) { session ->
-                    Column {
+                grouped.forEach { (dayIso, daySessions) ->
+                    item(key = "fhdr_$dayIso") {
                         Text(
-                            text = "${session.taskTitle} (${session.mode.name}, ${session.durationSeconds / 60}m)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
+                            text = if (dayIso.isNotBlank()) CalendarUtils.formatDayHeader(dayIso, calendarType, language) else "-",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 6.dp)
                         )
                         Text(
-                            text = CalendarUtils.formatDateTime(session.completedAt, calendarType, language),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = strings.dailyTotals,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
+                    }
+                    val totalsByTask = daySessions.groupBy { it.taskTitle }
+                        .mapValues { (_, list) -> list.sumOf { it.durationSeconds } }
+                        .entries.toList()
+                    items(totalsByTask, key = { "tot_${dayIso}_${it.key}" }) { (title, totalSec) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(title, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(formatDuration(totalSec), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    item(key = "ind_hdr_$dayIso") {
+                        Text(
+                            text = strings.individualSessions,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(daySessions.reversed(), key = { it.id }) { session ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${session.taskTitle} (${session.mode.name})",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${formatDuration(session.durationSeconds)} · ${CalendarUtils.formatTimeFromIso(session.completedAt)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

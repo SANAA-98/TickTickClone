@@ -5,8 +5,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,12 +75,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ticktickclone.AiConfig
@@ -89,6 +94,7 @@ import com.ticktickclone.CalendarUtils
 import com.ticktickclone.ChatMessage
 import com.ticktickclone.FocusMode
 import com.ticktickclone.PomoAlertMode
+import com.ticktickclone.Priority
 import com.ticktickclone.S
 import com.ticktickclone.Subtask
 import com.ticktickclone.TaskItem
@@ -365,11 +371,13 @@ fun TasksScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CalendarScreen(
     tasks: List<TaskItem>,
     settings: AppSettings,
-    onUpdateTasks: (List<TaskItem>) -> Unit
+    onUpdateTasks: (List<TaskItem>) -> Unit,
+    onDeleteTask: (TaskItem) -> Unit
 ) {
     val strings = S(settings.language)
     var dayCount by remember { mutableIntStateOf(3) }
@@ -399,11 +407,13 @@ fun CalendarScreen(
             }
         }
 
-        // Day headers + pinned untimed tasks row
+        // Day headers + pinned untimed tasks row (sorted by priority & colored by priority)
         Row(modifier = Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 6.dp)) {
             days.forEach { d ->
                 val dayIso = d.toString()
-                val untimed = tasks.filter { it.dueDate == dayIso && it.dueTime.isNullOrBlank() }
+                val untimed = tasks
+                    .filter { it.dueDate == dayIso && it.dueTime.isNullOrBlank() }
+                    .sortedByDescending { it.priority.ordinal }
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
                     Text(
                         text = CalendarUtils.formatDate(dayIso, settings.calendarType, settings.language),
@@ -413,13 +423,22 @@ fun CalendarScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     untimed.take(3).forEach { t ->
+                        val chipColor = if (t.priority != Priority.NONE) {
+                            Color(t.priority.colorHex)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
                         Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = chipColor,
+                            contentColor = Color.White,
                             shape = RoundedCornerShape(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 2.dp)
-                                .clickable { editingTask = t }
+                                .combinedClickable(
+                                    onClick = { editingTask = t },
+                                    onLongClick = { onDeleteTask(t) }
+                                )
                         ) {
                             Text(
                                 text = t.title,
@@ -473,7 +492,10 @@ fun CalendarScreen(
                                         shape = RoundedCornerShape(4.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { editingTask = t }
+                                            .combinedClickable(
+                                                onClick = { editingTask = t },
+                                                onLongClick = { onDeleteTask(t) }
+                                            )
                                     ) {
                                         Text(
                                             text = "${t.dueTime} ${t.title}",
@@ -697,8 +719,7 @@ fun AiScreen(
     fun sendPrompt(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || isLoading) return
-        val nowStr = LocalDateTime.now().toString().take(16)
-        val userMsg = ChatMessage(isUser = true, text = trimmed, timestamp = nowStr)
+        val userMsg = ChatMessage(isUser = true, text = trimmed, timestamp = LocalDateTime.now().toString())
         val stateWithUser = state.copy(chatHistory = state.chatHistory + userMsg)
         input = ""
         isLoading = true
@@ -711,7 +732,7 @@ fun AiScreen(
             val aiMsg = ChatMessage(
                 isUser = false,
                 text = replyText,
-                timestamp = LocalDateTime.now().toString().take(16)
+                timestamp = LocalDateTime.now().toString()
             )
             onApplyResult(userMsg, aiMsg, res.getOrNull()?.updatedState)
         }
@@ -737,7 +758,19 @@ fun AiScreen(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(state.chatHistory, key = { it.id }) { msg ->
+            itemsIndexed(state.chatHistory, key = { _, msg -> msg.id }) { index, msg ->
+                val datePart = msg.timestamp.take(10)
+                val showDateHeader = datePart.length == 10 &&
+                    (index == 0 || state.chatHistory[index - 1].timestamp.take(10) != datePart)
+                if (showDateHeader) {
+                    Text(
+                        text = CalendarUtils.formatDayHeader(datePart, state.settings.calendarType, state.settings.language),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
@@ -753,11 +786,20 @@ fun AiScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(0.86f)
                     ) {
-                        Text(
-                            text = msg.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = msg.text,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            val timeStr = CalendarUtils.formatTimeFromIso(msg.timestamp)
+                            if (timeStr.isNotEmpty()) {
+                                Text(
+                                    text = timeStr,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.align(Alignment.End).alpha(0.65f).padding(top = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

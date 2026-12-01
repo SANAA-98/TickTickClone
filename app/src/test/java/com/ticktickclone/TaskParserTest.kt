@@ -26,6 +26,22 @@ class TaskParserTest {
     }
 
     @Test
+    fun calendarUtils_formatDayHeader_andFormatTimeFromIso() {
+        assertEquals(
+            "سه‌شنبه 10 آذر 1405",
+            CalendarUtils.formatDayHeader("2026-12-01", CalendarType.JALALI, AppLanguage.FA)
+        )
+        assertEquals(
+            "Tue, Dec 1, 2026",
+            CalendarUtils.formatDayHeader("2026-12-01", CalendarType.GREGORIAN, AppLanguage.EN)
+        )
+
+        assertEquals("14:05", CalendarUtils.formatTimeFromIso("2026-12-01T14:05:30"))
+        assertEquals("09:30", CalendarUtils.formatTimeFromIso("2026-12-01T09:30"))
+        assertEquals("", CalendarUtils.formatTimeFromIso("invalid"))
+    }
+
+    @Test
     fun strings_faInboxAndDeleteListMessage() {
         val fa = S(AppLanguage.FA)
         assertEquals("Inbox", fa.inbox)
