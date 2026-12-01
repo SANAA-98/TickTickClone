@@ -12,7 +12,10 @@ object TaskStore {
 
     data class AppState(
         val lists: List<TaskList>,
-        val tasks: List<TaskItem>
+        val tasks: List<TaskItem>,
+        val focusSessions: List<FocusSession> = emptyList(),
+        val settings: AppSettings = AppSettings(),
+        val chatHistory: List<ChatMessage> = emptyList()
     )
 
     fun defaultState(today: LocalDate = LocalDate.now()): AppState = AppState(
@@ -24,12 +27,12 @@ object TaskStore {
         tasks = listOf(
             TaskItem(
                 title = "Try TickTick AI ✨ to break down a goal",
-                notes = "Tap the AI sparkle icon on any task or the AI button at the bottom.",
+                notes = "Tap the AI sparkle icon on any task or open TickTick AI.",
                 dueDate = today.toString(),
                 priority = Priority.HIGH,
                 listId = "inbox",
                 subtasks = listOf(
-                    Subtask(title = "Open AI Planner from the bottom bar"),
+                    Subtask(title = "Ask TickTick AI to summarize today"),
                     Subtask(title = "Add your OpenAI-compatible API key in Settings (optional)")
                 )
             ),
@@ -42,14 +45,19 @@ object TaskStore {
         )
     )
 
-    fun encodeState(lists: List<TaskList>, tasks: List<TaskItem>): String {
+    fun encodeState(lists: List<TaskList>, tasks: List<TaskItem>): String =
+        encodeState(AppState(lists = lists, tasks = tasks))
+
+    fun encodeState(state: AppState): String {
         val root = JSONObject()
+
         val listsArr = JSONArray()
-        lists.forEach { list ->
+        state.lists.forEach { list ->
             listsArr.put(JSONObject().put("id", list.id).put("name", list.name))
         }
+
         val tasksArr = JSONArray()
-        tasks.forEach { task ->
+        state.tasks.forEach { task ->
             val subArr = JSONArray()
             task.subtasks.forEach { sub ->
                 subArr.put(
@@ -57,6 +65,8 @@ object TaskStore {
                         .put("id", sub.id)
                         .put("title", sub.title)
                         .put("isDone", sub.isDone)
+                        .put("dueDate", sub.dueDate ?: JSONObject.NULL)
+                        .put("dueTime", sub.dueTime ?: JSONObject.NULL)
                 )
             }
             tasksArr.put(
@@ -65,19 +75,61 @@ object TaskStore {
                     .put("title", task.title)
                     .put("notes", task.notes)
                     .put("dueDate", task.dueDate ?: JSONObject.NULL)
+                    .put("dueTime", task.dueTime ?: JSONObject.NULL)
+                    .put("endTime", task.endTime ?: JSONObject.NULL)
                     .put("priority", task.priority.name)
                     .put("listId", task.listId)
                     .put("isDone", task.isDone)
+                    .put("completedAt", task.completedAt ?: JSONObject.NULL)
                     .put("subtasks", subArr)
             )
         }
+
+        val sessionsArr = JSONArray()
+        state.focusSessions.forEach { s ->
+            sessionsArr.put(
+                JSONObject()
+                    .put("id", s.id)
+                    .put("taskId", s.taskId ?: JSONObject.NULL)
+                    .put("taskTitle", s.taskTitle)
+                    .put("mode", s.mode.name)
+                    .put("durationSeconds", s.durationSeconds)
+                    .put("completedAt", s.completedAt)
+            )
+        }
+
+        val settingsObj = JSONObject()
+            .put("theme", state.settings.theme.name)
+            .put("language", state.settings.language.name)
+            .put("calendarType", state.settings.calendarType.name)
+            .put("notificationsEnabled", state.settings.notificationsEnabled)
+            .put("pomoAlertMode", state.settings.pomoAlertMode.name)
+            .put("pomoFocusMinutes", state.settings.pomoFocusMinutes)
+            .put("pomoBreakMinutes", state.settings.pomoBreakMinutes)
+            .put("retentionDays", state.settings.retentionDays)
+
+        val chatArr = JSONArray()
+        state.chatHistory.forEach { msg ->
+            chatArr.put(
+                JSONObject()
+                    .put("id", msg.id)
+                    .put("isUser", msg.isUser)
+                    .put("text", msg.text)
+                    .put("timestamp", msg.timestamp)
+            )
+        }
+
         root.put("lists", listsArr)
         root.put("tasks", tasksArr)
+        root.put("focusSessions", sessionsArr)
+        root.put("settings", settingsObj)
+        root.put("chatHistory", chatArr)
         return root.toString()
     }
 
     fun decodeState(json: String): AppState {
         val root = JSONObject(json)
+
         val listsArr = root.optJSONArray("lists") ?: JSONArray()
         val lists = buildList {
             for (i in 0 until listsArr.length()) {
@@ -85,6 +137,7 @@ object TaskStore {
                 add(TaskList(obj.getString("id"), obj.getString("name")))
             }
         }
+
         val tasksArr = root.optJSONArray("tasks") ?: JSONArray()
         val tasks = buildList {
             for (i in 0 until tasksArr.length()) {
@@ -97,39 +150,124 @@ object TaskStore {
                             Subtask(
                                 id = s.getString("id"),
                                 title = s.getString("title"),
-                                isDone = s.optBoolean("isDone", false)
+                                isDone = s.optBoolean("isDone", false),
+                                dueDate = s.optNullableString("dueDate"),
+                                dueTime = s.optNullableString("dueTime")
                             )
                         )
                     }
                 }
-                val due = if (obj.isNull("dueDate")) null else obj.optString("dueDate").takeIf { it.isNotBlank() }
-                val priority = runCatching { Priority.valueOf(obj.optString("priority", "NONE")) }
-                    .getOrDefault(Priority.NONE)
+                val priority = enumOrDefault(obj.optString("priority", "NONE"), Priority.NONE)
                 add(
                     TaskItem(
                         id = obj.getString("id"),
                         title = obj.getString("title"),
                         notes = obj.optString("notes", ""),
-                        dueDate = due,
+                        dueDate = obj.optNullableString("dueDate"),
+                        dueTime = obj.optNullableString("dueTime"),
+                        endTime = obj.optNullableString("endTime"),
                         priority = priority,
                         listId = obj.optString("listId", "inbox"),
                         isDone = obj.optBoolean("isDone", false),
+                        completedAt = obj.optNullableString("completedAt"),
                         subtasks = subs
                     )
                 )
             }
         }
-        return AppState(lists = lists.ifEmpty { defaultState().lists }, tasks = tasks)
+
+        val sessionsArr = root.optJSONArray("focusSessions") ?: JSONArray()
+        val sessions = buildList {
+            for (i in 0 until sessionsArr.length()) {
+                val obj = sessionsArr.getJSONObject(i)
+                add(
+                    FocusSession(
+                        id = obj.getString("id"),
+                        taskId = obj.optNullableString("taskId"),
+                        taskTitle = obj.optString("taskTitle", ""),
+                        mode = enumOrDefault(obj.optString("mode", "POMO"), FocusMode.POMO),
+                        durationSeconds = obj.optInt("durationSeconds", 0),
+                        completedAt = obj.optString("completedAt", "")
+                    )
+                )
+            }
+        }
+
+        val sObj = root.optJSONObject("settings")
+        val settings = if (sObj == null) {
+            AppSettings()
+        } else {
+            AppSettings(
+                theme = enumOrDefault(sObj.optString("theme"), AppThemeMode.SYSTEM),
+                language = enumOrDefault(sObj.optString("language"), AppLanguage.FA),
+                calendarType = enumOrDefault(sObj.optString("calendarType"), CalendarType.JALALI),
+                notificationsEnabled = sObj.optBoolean("notificationsEnabled", true),
+                pomoAlertMode = enumOrDefault(sObj.optString("pomoAlertMode"), PomoAlertMode.VIBRATION),
+                pomoFocusMinutes = sObj.optInt("pomoFocusMinutes", 25).coerceIn(1, 180),
+                pomoBreakMinutes = sObj.optInt("pomoBreakMinutes", 5).coerceIn(1, 60),
+                retentionDays = sObj.optInt("retentionDays", 0).coerceAtLeast(0)
+            )
+        }
+
+        val chatArr = root.optJSONArray("chatHistory") ?: JSONArray()
+        val chatHistory = buildList {
+            for (i in 0 until chatArr.length()) {
+                val obj = chatArr.getJSONObject(i)
+                add(
+                    ChatMessage(
+                        id = obj.getString("id"),
+                        isUser = obj.optBoolean("isUser", false),
+                        text = obj.optString("text", ""),
+                        timestamp = obj.optString("timestamp", "")
+                    )
+                )
+            }
+        }
+
+        return AppState(
+            lists = lists.ifEmpty { defaultState().lists },
+            tasks = tasks,
+            focusSessions = sessions,
+            settings = settings,
+            chatHistory = chatHistory
+        )
+    }
+
+    fun purgeExpired(state: AppState, today: LocalDate = LocalDate.now()): AppState {
+        val days = state.settings.retentionDays
+        if (days <= 0) return state
+        val cutoff = today.minusDays(days.toLong())
+        val keptTasks = state.tasks.filter { task ->
+            if (!task.isDone) true
+            else parseDatePrefix(task.completedAt ?: task.dueDate)?.let { !it.isBefore(cutoff) } ?: true
+        }
+        val keptSessions = state.focusSessions.filter { session ->
+            parseDatePrefix(session.completedAt)?.let { !it.isBefore(cutoff) } ?: true
+        }
+        return state.copy(tasks = keptTasks, focusSessions = keptSessions)
+    }
+
+    fun exportJson(state: AppState): String = encodeState(state)
+
+    fun importJson(json: String): Result<AppState> = runCatching {
+        val obj = JSONObject(json)
+        require(obj.has("tasks") || obj.has("lists")) { "Invalid backup JSON: missing tasks or lists." }
+        decodeState(json)
     }
 
     fun load(context: Context): AppState {
         val file = File(context.filesDir, DATA_FILE)
         if (!file.exists()) return defaultState()
-        return runCatching { decodeState(file.readText()) }.getOrElse { defaultState() }
+        val loaded = runCatching { decodeState(file.readText()) }.getOrElse { defaultState() }
+        return purgeExpired(loaded)
+    }
+
+    fun save(context: Context, state: AppState) {
+        File(context.filesDir, DATA_FILE).writeText(encodeState(state))
     }
 
     fun save(context: Context, lists: List<TaskList>, tasks: List<TaskItem>) {
-        File(context.filesDir, DATA_FILE).writeText(encodeState(lists, tasks))
+        save(context, AppState(lists = lists, tasks = tasks))
     }
 
     fun loadAiConfig(context: Context): AiConfig {
@@ -149,4 +287,13 @@ object TaskStore {
             .putString("model", config.model.trim().ifEmpty { "gpt-4o-mini" })
             .apply()
     }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
+
+    private fun parseDatePrefix(iso: String?): LocalDate? =
+        iso?.takeIf { it.length >= 10 }?.let { runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull() }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(raw: String, fallback: T): T =
+        runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
 }

@@ -1,0 +1,737 @@
+package com.ticktickclone.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.ticktickclone.AppLanguage
+import com.ticktickclone.AppStrings
+import com.ticktickclone.CalendarType
+import com.ticktickclone.CalendarUtils
+import com.ticktickclone.FocusSession
+import com.ticktickclone.Priority
+import com.ticktickclone.S
+import com.ticktickclone.Subtask
+import com.ticktickclone.TaskItem
+import com.ticktickclone.TaskList
+import com.ticktickclone.TickTickAiService
+import java.time.LocalDate
+
+@Composable
+fun PriorityFlagDropdown(
+    selected: Priority,
+    onSelect: (Priority) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                imageVector = Icons.Default.Flag,
+                contentDescription = "Priority",
+                tint = Color(selected.colorHex)
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            Priority.entries.forEach { p ->
+                DropdownMenuItem(
+                    text = { Text(p.label) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Flag,
+                            contentDescription = null,
+                            tint = Color(p.colorHex)
+                        )
+                    },
+                    onClick = {
+                        onSelect(p)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TaskCard(
+    task: TaskItem,
+    calendarType: CalendarType,
+    language: AppLanguage,
+    isExpanded: Boolean,
+    isGenerating: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleDone: () -> Unit,
+    onChangePriority: (Priority) -> Unit,
+    onPickDateTime: () -> Unit,
+    onAddSubtask: (String) -> Unit,
+    onToggleSubtask: (String) -> Unit,
+    onDeleteSubtask: (String) -> Unit,
+    onPickSubtaskDateTime: (Subtask) -> Unit,
+    onDelete: () -> Unit,
+    onGenerateSubtasks: () -> Unit
+) {
+    var newSubTitle by remember { mutableStateOf("") }
+    val strings = S(language)
+
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.alpha(if (task.isDone) 0.5f else 1f)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Checkbox(
+                    checked = task.isDone,
+                    onCheckedChange = { onToggleDone() }
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onToggleExpand() }
+                ) {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val dateLabel = if (task.dueDate != null) {
+                            val d = CalendarUtils.formatDate(task.dueDate, calendarType, language)
+                            if (task.dueTime != null) "$d ${task.dueTime}" else d
+                        } else {
+                            strings.today
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (task.dueDate != null) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier.clickable { onPickDateTime() }
+                        ) {
+                            Text(
+                                text = if (task.dueDate != null) dateLabel else "+ ${strings.calendar}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (task.subtasks.isNotEmpty()) {
+                            val doneCount = task.subtasks.count { it.isDone }
+                            Text(
+                                text = "$doneCount/${task.subtasks.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                PriorityFlagDropdown(selected = task.priority, onSelect = onChangePriority)
+
+                if (isGenerating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(8.dp).size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    IconButton(onClick = onGenerateSubtasks) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "AI Breakdown",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                IconButton(onClick = onToggleExpand) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = "Expand subtasks"
+                    )
+                }
+
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = strings.delete,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(modifier = Modifier.padding(start = 28.dp, top = 4.dp)) {
+                    task.subtasks.forEach { sub ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .alpha(if (sub.isDone) 0.5f else 1f)
+                        ) {
+                            Checkbox(
+                                checked = sub.isDone,
+                                onCheckedChange = { onToggleSubtask(sub.id) }
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onToggleSubtask(sub.id) }
+                            ) {
+                                Text(
+                                    text = sub.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    textDecoration = if (sub.isDone) TextDecoration.LineThrough else TextDecoration.None
+                                )
+                                if (sub.dueDate != null || sub.dueTime != null) {
+                                    val subLabel = listOfNotNull(
+                                        sub.dueDate?.let { CalendarUtils.formatDate(it, calendarType, language) },
+                                        sub.dueTime
+                                    ).joinToString(" ")
+                                    Text(
+                                        text = subLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { onPickSubtaskDateTime(sub) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "Subtask date/time",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDeleteSubtask(sub.id) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Delete subtask",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newSubTitle,
+                            onValueChange = { newSubTitle = it },
+                            placeholder = { Text("+ Subtask", style = MaterialTheme.typography.bodySmall) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = {
+                                val t = newSubTitle.trim()
+                                if (t.isNotEmpty()) {
+                                    onAddSubtask(t)
+                                    newSubTitle = ""
+                                }
+                            }),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            enabled = newSubTitle.isNotBlank(),
+                            onClick = {
+                                val t = newSubTitle.trim()
+                                if (t.isNotEmpty()) {
+                                    onAddSubtask(t)
+                                    newSubTitle = ""
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add subtask")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateTimePickerDialog(
+    initialDate: String?,
+    initialTime: String?,
+    calendarType: CalendarType,
+    language: AppLanguage,
+    onDismiss: () -> Unit,
+    onConfirm: (date: String?, time: String?) -> Unit
+) {
+    val strings = S(language)
+    val today = remember { LocalDate.now() }
+    var selectedDate by remember {
+        mutableStateOf(initialDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() })
+    }
+    var selectedTime by remember { mutableStateOf(initialTime) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    val baseDate = selectedDate ?: today
+    var displayYear by remember {
+        mutableIntStateOf(
+            if (calendarType == CalendarType.JALALI) CalendarUtils.toJalali(baseDate).year else baseDate.year
+        )
+    }
+    var displayMonth by remember {
+        mutableIntStateOf(
+            if (calendarType == CalendarType.JALALI) CalendarUtils.toJalali(baseDate).month else baseDate.monthValue
+        )
+    }
+
+    val cells = remember(displayYear, displayMonth, calendarType) {
+        CalendarUtils.monthGrid(displayYear, displayMonth, calendarType)
+    }
+    val monthTitle = if (calendarType == CalendarType.JALALI) {
+        "${CalendarUtils.jalaliMonthName(displayMonth, language)} $displayYear"
+    } else {
+        "${CalendarUtils.gregorianMonthName(displayMonth, language)} $displayYear"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.calendar) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedDate == today && selectedTime == null,
+                        onClick = { selectedDate = today },
+                        label = { Text(strings.today) }
+                    )
+                    FilterChip(
+                        selected = selectedDate == today.plusDays(1),
+                        onClick = { selectedDate = today.plusDays(1) },
+                        label = { Text(strings.tomorrow) }
+                    )
+                    FilterChip(
+                        selected = selectedDate == CalendarUtils.nextSaturday(today),
+                        onClick = { selectedDate = CalendarUtils.nextSaturday(today) },
+                        label = { Text(strings.nextSaturday) }
+                    )
+                    FilterChip(
+                        selected = selectedDate == today && selectedTime == "20:00",
+                        onClick = {
+                            selectedDate = today
+                            selectedTime = "20:00"
+                        },
+                        label = { Text(strings.todayNight) }
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        if (displayMonth == 1) {
+                            displayMonth = 12
+                            displayYear--
+                        } else {
+                            displayMonth--
+                        }
+                    }) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "Previous month")
+                    }
+                    Text(monthTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    IconButton(onClick = {
+                        if (displayMonth == 12) {
+                            displayMonth = 1
+                            displayYear++
+                        } else {
+                            displayMonth++
+                        }
+                    }) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = "Next month")
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    strings.weekDaysShort.forEach { dayName ->
+                        Text(
+                            text = dayName,
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                cells.chunked(7).forEach { week ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        week.forEach { cellDate ->
+                            if (cellDate == null) {
+                                Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                            } else {
+                                val isPast = cellDate.isBefore(today)
+                                val isSelected = cellDate == selectedDate
+                                val dayNum = if (calendarType == CalendarType.JALALI) {
+                                    CalendarUtils.toJalali(cellDate).day
+                                } else {
+                                    cellDate.dayOfMonth
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(1f)
+                                        .padding(2.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primary
+                                            else Color.Transparent
+                                        )
+                                        .clickable(enabled = !isPast) { selectedDate = cellDate }
+                                ) {
+                                    Text(
+                                        text = dayNum.toString(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                                            isPast -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showTimePicker = true }
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.Schedule, contentDescription = null)
+                        Text(selectedTime ?: "Set Time", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (selectedTime != null) {
+                        IconButton(onClick = { selectedTime = null }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear time", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(selectedDate?.toString(), selectedTime) }) {
+                Text(strings.save)
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onConfirm(null, null) }) {
+                    Text(strings.delete)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(strings.cancel)
+                }
+            }
+        }
+    )
+
+    if (showTimePicker) {
+        val parts = selectedTime?.split(":")?.mapNotNull { it.toIntOrNull() }
+        val timeState = rememberTimePickerState(
+            initialHour = parts?.getOrNull(0) ?: 9,
+            initialMinute = parts?.getOrNull(1) ?: 0,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Time") },
+            text = { TimePicker(state = timeState) },
+            confirmButton = {
+                Button(onClick = {
+                    selectedTime = "%02d:%02d".format(timeState.hour, timeState.minute)
+                    if (selectedDate == null) selectedDate = today
+                    showTimePicker = false
+                }) {
+                    Text(strings.save)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text(strings.cancel) }
+            }
+        )
+    }
+}
+
+@Composable
+fun QuickAddDialog(
+    lists: List<TaskList>,
+    defaultListId: String,
+    defaultDate: String?,
+    calendarType: CalendarType,
+    language: AppLanguage,
+    onDismiss: () -> Unit,
+    onAdd: (TaskItem) -> Unit
+) {
+    val strings = S(language)
+    val today = remember { LocalDate.now() }
+    var text by remember { mutableStateOf("") }
+    var selectedDate by remember { mutableStateOf(defaultDate) }
+    var selectedTime by remember { mutableStateOf<String?>(null) }
+    var selectedPriority by remember { mutableStateOf(Priority.NONE) }
+    var selectedListId by remember { mutableStateOf(defaultListId) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    fun submit() {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val parsed = TickTickAiService.parseQuickTask(trimmed, listId = selectedListId, today = today)
+        onAdd(
+            parsed.copy(
+                dueDate = selectedDate ?: parsed.dueDate,
+                dueTime = selectedTime ?: parsed.dueTime,
+                priority = if (selectedPriority != Priority.NONE) selectedPriority else parsed.priority
+            )
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.addTask) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = { Text(strings.quickAddHint) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = selectedDate == today.toString(),
+                        onClick = {
+                            selectedDate = if (selectedDate == today.toString()) null else today.toString()
+                        },
+                        label = { Text(strings.today) }
+                    )
+                    FilterChip(
+                        selected = selectedDate == today.plusDays(1).toString(),
+                        onClick = {
+                            val tmr = today.plusDays(1).toString()
+                            selectedDate = if (selectedDate == tmr) null else tmr
+                        },
+                        label = { Text(strings.tomorrow) }
+                    )
+                    IconButton(onClick = { showDatePicker = true }) {
+                        Icon(
+                            Icons.Default.CalendarMonth,
+                            contentDescription = strings.calendar,
+                            tint = if (selectedDate != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    PriorityFlagDropdown(selected = selectedPriority, onSelect = { selectedPriority = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lists.forEach { list ->
+                        FilterChip(
+                            selected = selectedListId == list.id,
+                            onClick = { selectedListId = list.id },
+                            label = { Text(list.name) }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = text.isNotBlank(), onClick = { submit() }) {
+                Text(strings.addTask)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        }
+    )
+
+    if (showDatePicker) {
+        DateTimePickerDialog(
+            initialDate = selectedDate,
+            initialTime = selectedTime,
+            calendarType = calendarType,
+            language = language,
+            onDismiss = { showDatePicker = false },
+            onConfirm = { d, t ->
+                selectedDate = d
+                selectedTime = t
+                showDatePicker = false
+            }
+        )
+    }
+}
+
+@Composable
+fun ReportsDialog(
+    tasks: List<TaskItem>,
+    focusSessions: List<FocusSession>,
+    calendarType: CalendarType,
+    language: AppLanguage,
+    onDismiss: () -> Unit
+) {
+    val strings = S(language)
+    val completedTasks = remember(tasks) { tasks.filter { it.isDone } }
+    val totalFocusMinutes = remember(focusSessions) { focusSessions.sumOf { it.durationSeconds } / 60 }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.reports) },
+        text = {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().height(340.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("${strings.tasksCompleted}: ${completedTasks.size}", style = MaterialTheme.typography.labelLarge)
+                        Text("${strings.totalFocusMinutes}: $totalFocusMinutes", style = MaterialTheme.typography.labelLarge)
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                }
+                items(completedTasks, key = { "t_${it.id}" }) { task ->
+                    Column {
+                        Text(task.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            text = CalendarUtils.formatDateTime(task.completedAt ?: task.dueDate, calendarType, language),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (focusSessions.isNotEmpty()) {
+                    item {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                        Text(strings.focus, style = MaterialTheme.typography.labelLarge)
+                    }
+                    items(focusSessions.reversed(), key = { "s_${it.id}" }) { session ->
+                        Column {
+                            Text(
+                                text = "${session.taskTitle} (${session.mode.name}, ${session.durationSeconds / 60}m)",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = CalendarUtils.formatDateTime(session.completedAt, calendarType, language),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            OutlinedButton(onClick = onDismiss) { Text(strings.cancel) }
+        }
+    )
+}
